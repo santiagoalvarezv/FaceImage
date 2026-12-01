@@ -10,9 +10,9 @@
 
 Face blendshapes · hand-gesture recognition · one-key training mode · runs from VS Code
 
-<img src="docs/media/demo-pray.png" width="100%" alt="Meme Cam window: webcam view on the left with the detected hand skeleton and the label 'gesto: rezar', the matching praying meme on the right at 88%, and the meme gallery with live scores along the bottom">
+<img src="docs/media/demo-hands-up.png" width="100%" alt="Meme Cam window: camera view on the left with both hand skeletons and the label 'gesto: manos_arriba', the matching hands-up meme on the right at 90%, and the meme gallery with live scores along the bottom">
 
-<sub>The praying meme used as the camera input: the hands are read as the <code>rezar</code> (pray) gesture and the matching meme wins with 88%. The bar at the bottom shows the live score of every meme.</sub>
+<sub>The hands-up meme used as the camera input: both open hands are read as the <code>manos_arriba</code> (hands up) gesture and the matching meme wins with 90%. The bar at the bottom shows the live score of every meme.</sub>
 
 <br>
 
@@ -47,14 +47,14 @@ Matching your face against a stranger's photo is always approximate. Press **T**
 
 <p>
 <img src="docs/media/demo-timeout.png" width="49%" alt="The timeout meme used as input: one horizontal hand in front of the chest is read as the 'tiempo' gesture and the timeout meme is shown">
-<img src="docs/media/demo-hands-up.png" width="49%" alt="The hands-up meme used as input: two open hands at face height, far apart, are read as 'manos_arriba' and the matching meme is shown">
+<img src="docs/media/demo-peace.png" width="49%" alt="The grimace meme used as input: index and middle finger up are read as the 'paz' gesture and the grimace meme is shown at 97%">
 </p>
 
 ## Gestures
 
 | Gesture | How to make it | Sample meme |
 |---|---|---|
-| `rezar` (pray) | Hands pressed together in front of the mouth or chest | `dih_rezando.jpg` |
+| `rezar` (pray) | Hands pressed together in front of the mouth or chest | any praying meme |
 | `stop` | One open hand facing the camera | `mano_stop.jpg` |
 | `tiempo` (timeout) | A T with both hands, or one horizontal hand in front of the chest | `tiempo_fuera.jpg` |
 | `manos_arriba` (hands up) | Both hands open at face height, far apart | `grito_manos_arriba.jpg` |

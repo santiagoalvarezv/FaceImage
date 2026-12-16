@@ -34,9 +34,11 @@ MODELS = {
              "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"),
     "hand": (ROOT / "models" / "hand_landmarker.task",
              "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"),
+    "object": (ROOT / "models" / "object_detector.tflite",
+               "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite"),
 }
 EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
-REF_VERSION = 4          # súbelo si cambia el formato de las referencias automáticas
+REF_VERSION = 6          # súbelo si cambia el formato de las referencias automáticas
 
 W, H = 640, 480          # tamaño de cada mitad de la ventana
 PANEL_H = 150            # barra de abajo
@@ -104,7 +106,10 @@ GESTOS = {
     "manos_arriba": "las dos manos arriba abiertas",
     "encogerse": "manos abiertas a los lados (ni idea)",
     "paz": "dedos en V",
+    "saludo": "saludo militar (mano en la frente)",
+    "celular": "agarrando un celular",
     "otro": "mano que no es ningun gesto",
+    "cualquiera": "da igual la mano: solo cuenta la cara (para memes con un movil, etc.)",
 }
 
 
@@ -125,11 +130,30 @@ def _hand_info(p, fc, fs):
     }
 
 
-def classify_gesture(face_pts, hands_pts):
-    if face_pts is None or not hands_pts:
+def _holding_phone(hands_pts, phones, fc, fs):
+    """Un celular detectado que toca una mano (o muy seguro y cerca de la cara)."""
+    for (x0, y0, x1, y1, score) in phones:
+        for p in hands_pts:
+            m = 0.3 * fs
+            hx0, hy0 = p.min(0) - m
+            hx1, hy1 = p.max(0) + m
+            if x0 < hx1 and x1 > hx0 and y0 < hy1 and y1 > hy0:
+                return True
+        c = np.array([(x0 + x1) / 2, (y0 + y1) / 2])
+        if score >= 0.45 and np.linalg.norm(c - fc) < 2.5 * fs:
+            return True
+    return False
+
+
+def classify_gesture(face_pts, hands_pts, phones=()):
+    if face_pts is None:
         return "ninguno"
     fc = face_pts.mean(0)
     fs = np.linalg.norm(face_pts[454] - face_pts[234]) or 1.0   # ancho de la cara
+    if phones and _holding_phone(hands_pts, phones, fc, fs):
+        return "celular"
+    if not hands_pts:
+        return "ninguno"
     hs = [_hand_info(p, fc, fs) for p in hands_pts[:2]]
 
     if len(hs) == 2:
@@ -150,6 +174,8 @@ def classify_gesture(face_pts, hands_pts):
     i, m, r, k = h["ext"]
     if i and m and not r and not k:
         return "paz"
+    if h["n"] >= 3 and h["rel"][1] < -0.15 and abs(h["rel"][0]) < 1.3 and abs(h["dir"][0]) > 0.4:
+        return "saludo"                                         # mano a la altura de la frente, de lado
     if h["n"] >= 3 and h["width"] < 0.55 and h["dir"][1] < -0.5 and abs(h["rel"][0]) < 0.9 and -0.3 < h["rel"][1] < 2.2:
         return "rezar"                                          # manos juntas vistas de lado = una sola mano estrecha
     if h["n"] >= 3 and abs(h["dir"][0]) > 0.75 and abs(h["rel"][0]) < 1.5 and h["rel"][1] > 0.4:
@@ -163,11 +189,68 @@ def classify_gesture(face_pts, hands_pts):
 
 def gesture_score(face_sim, g_user, g_meme):
     """Mezcla el parecido de la cara con el gesto. El gesto manda; la cara desempata."""
+    if g_meme == "cualquiera":
+        return face_sim
     if g_meme == "ninguno":
         return face_sim * (1.0 if g_user in ("ninguno", "otro") else 0.6)
     if g_user == g_meme:
         return 0.5 + 0.5 * face_sim     # mismo gesto: mínimo 50%
     return face_sim * 0.3                # el meme pide un gesto que no haces
+
+
+# ---------------------------------------------------------------- lengua fuera
+# MediaPipe no da un valor para la lengua, así que lo medimos por color: con la lengua fuera,
+# la franja bajo el labio inferior se ve del color de los labios y no del de la piel,
+# y además la boca está abierta.
+LIPS_INNER = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95]
+LIPS_OUTER = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146]
+
+
+def tongue_score(bgr, f):
+    h, w = bgr.shape[:2]
+    x0, x1 = int(max(0, min(f[61][0], f[291][0]))), int(min(w, max(f[61][0], f[291][0])))
+    y0 = int(max(0, f[17][1]))
+    y1 = int(min(h, f[17][1] + (f[152][1] - f[17][1]) * 0.9))
+    fs = abs(f[454][0] - f[234][0]) or 1.0
+    r = max(2, int(fs * 0.08))
+    cx, cy = int(f[50][0]), int(f[50][1])                       # mejilla, para el color de la piel
+    bx0, by0 = max(0, min(x0, cx - r)), max(0, min(int(f[0][1]), cy - r))
+    bx1, by1 = min(w, max(x1, cx + r)), min(h, max(y1, cy + r))
+    if bx1 - bx0 < 4 or by1 - by0 < 4 or y1 - y0 < 3 or x1 - x0 < 3:
+        return 0.0
+    crop = bgr[by0:by1, bx0:bx1]
+    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).astype(np.float32)
+    off = np.array([bx0, by0])
+    poly = lambda idx: (f[idx] - off).astype(np.int32)
+    ch, cw = lab.shape[:2]
+    inner = cv2.fillPoly(np.zeros((ch, cw), np.uint8), [poly(LIPS_INNER)], 1).astype(bool)
+    outer = cv2.fillPoly(np.zeros((ch, cw), np.uint8), [poly(LIPS_OUTER)], 1).astype(bool)
+    lips = outer & ~inner
+    chin = np.zeros((ch, cw), bool)
+    chin[y0 - by0:y1 - by0, x0 - bx0:x1 - bx0] = True
+    chin &= ~outer
+    skin = np.zeros((ch, cw), bool)
+    skin[max(0, cy - r - by0):cy + r - by0, max(0, cx - r - bx0):cx + r - bx0] = True
+    if lips.sum() < 10 or skin.sum() < 10 or chin.sum() < 20:
+        return 0.0
+    lip_c, skin_c = np.median(lab[lips], 0), np.median(lab[skin], 0)
+    def lip_colored(region):
+        px = lab[region]
+        if len(px) < 10:
+            return 0.0
+        like = (np.linalg.norm(px[:, 1:] - lip_c[1:], axis=1) < np.linalg.norm(px[:, 1:] - skin_c[1:], axis=1)) \
+            & (px[:, 0] > lip_c[0] * 0.75)
+        return like.mean()
+
+    # 1) lengua sobre la barbilla (fotos, o el primer frame)
+    opened = inner.sum() / max(1, outer.sum())
+    on_chin = np.clip((lip_colored(chin) - 0.45) / 0.35, 0, 1) * np.clip((opened - 0.15) / 0.2, 0, 1)
+    # 2) en vídeo MediaPipe "abre" la boca hasta la punta de la lengua: boca muy abierta (más que riendo
+    #    o enseñando los dientes) y rellena de algo claro, no del hueco oscuro de un bostezo o un grito
+    gap = (f[14][1] - f[13][1]) / fs
+    bright = np.mean(lab[inner][:, 0] > 0.6 * skin_c[0]) if inner.sum() >= 10 else 0.0
+    in_mouth = np.clip((bright - 0.35) / 0.3, 0, 1) * np.clip((gap - 0.2) / 0.08, 0, 1)
+    return float(max(on_chin, in_mouth))
 
 
 # ---------------------------------------------------------------- parecido de la cara
@@ -184,7 +267,11 @@ class Matcher:
         self.names = names
 
         def weight(n):
-            if n == "_neutral" or n.startswith("eyeLook"):   # hacia dónde miras no es expresión
+            if n == "tongueOut":
+                return 2.0                                    # lengua fuera: muy característica
+            if n.startswith("eyeLookUp"):
+                return 0.8                                    # ojos en blanco / mirando arriba sí es expresión
+            if n == "_neutral" or n.startswith("eyeLook"):   # mirar a un lado no es expresión
                 return 0.0
             if n in ("jawLeft", "jawRight", "jawForward", "mouthLeft", "mouthRight"):
                 return 0.3                                    # cambian mucho con el ángulo de la cabeza
@@ -210,7 +297,9 @@ class Matcher:
         return (v + v[self.mirror]) / 2
 
     def face_similarity(self, v, ref, neutral=None):
-        rv = np.array(ref["v"])
+        pad = lambda a: np.pad(a, (0, len(v) - len(a))) if len(a) < len(v) else a   # refs sin "lengua"
+        rv = pad(np.array(ref["v"]))
+        neutral = pad(neutral) if neutral is not None else None
         if ref["src"] == "auto":
             # Contra fotos de otra gente: quitamos tu "cara de reposo" (gafas, ojos achinados...)
             if neutral is not None:
@@ -221,6 +310,8 @@ class Matcher:
         return max(0.0, 1.0 - d * 2.5)
 
     def similarity(self, v, gesture, ref, neutral=None):
+        if ref.get("v") is None:   # meme sin cara detectable: solo cuenta el gesto
+            return 0.75 if self.use_hands and gesture == ref.get("g") else 0.0
         fsim = self.face_similarity(v, ref, neutral)
         if not self.use_hands:
             return fsim
@@ -239,6 +330,10 @@ class MemeCam:
             min_hand_detection_confidence=0.4, min_hand_presence_confidence=0.4))
         self.face_video, self.face_image = mk_face(vision.RunningMode.VIDEO), mk_face(vision.RunningMode.IMAGE)
         self.hand_video, self.hand_image = mk_hand(vision.RunningMode.VIDEO), mk_hand(vision.RunningMode.IMAGE)
+        self.objects = vision.ObjectDetector.create_from_options(vision.ObjectDetectorOptions(
+            base_options=BaseOptions(model_asset_path=str(MODELS["object"][0])),
+            score_threshold=0.2, category_allowlist=["cell phone"], max_results=2))
+        self.phones = []
         self.ts = 0
 
         self.matcher = Matcher()
@@ -269,14 +364,18 @@ class MemeCam:
             fr, hr = self.face_video.detect_for_video(img, self.ts), self.hand_video.detect_for_video(img, self.ts)
         else:
             fr, hr = self.face_image.detect(img), self.hand_image.detect(img)
+        self.phones = [(d.bounding_box.origin_x, d.bounding_box.origin_y,
+                        d.bounding_box.origin_x + d.bounding_box.width, d.bounding_box.origin_y + d.bounding_box.height,
+                        d.categories[0].score) for d in self.objects.detect(img).detections]
         to_px = lambda lms: np.array([[p.x * w, p.y * h] for p in lms])
         hands = [to_px(l) for l in hr.hand_landmarks]
         if not fr.face_blendshapes:
             return None, None, None, hands
         cats = fr.face_blendshapes[0]
-        names = [c.category_name for c in cats]
-        v = np.array([c.score for c in cats])
-        return names, v, classify_gesture(to_px(fr.face_landmarks[0]), hands), hands
+        face = to_px(fr.face_landmarks[0])
+        names = [c.category_name for c in cats] + ["tongueOut"]
+        v = np.array([c.score for c in cats] + [tongue_score(bgr, face)])
+        return names, v, classify_gesture(face, hands, self.phones), hands
 
     # ---- datos
     def save(self):
@@ -307,9 +406,12 @@ class MemeCam:
                 g = self.gestos.setdefault(p.name, g)   # gestos.json manda sobre lo detectado
                 self.refs[p.name] = {"v": v.tolist(), "g": g, "src": "auto", "ver": REF_VERSION}
                 print(f"  {p.name}: cara detectada, gesto = {g}")
+            elif self.gestos.get(p.name, "ninguno") not in ("ninguno", "otro"):
+                self.refs[p.name] = {"v": None, "g": self.gestos[p.name], "src": "auto", "ver": REF_VERSION}
+                print(f"  {p.name}: sin cara, se reconoce solo por el gesto = {self.gestos[p.name]}")
             else:
                 self.refs.pop(p.name, None)
-                print(f"  {p.name}: no hay cara en la imagen -> usa C para copiar tu cara")
+                print(f"  {p.name}: no hay cara en la imagen -> usa C para copiar tu cara (o ponle un gesto en gestos.json)")
         self.selected = min(self.selected, max(0, len(self.memes) - 1))
         GESTOS_FILE.write_text(json.dumps(self.gestos, indent=2, ensure_ascii=False), "utf-8")
         self.save()
@@ -374,6 +476,11 @@ class MemeCam:
                     cv2.line(cam, tuple(q[a]), tuple(q[b]), (0, 204, 255), 2, cv2.LINE_AA)
                 for pt in q:
                     cv2.circle(cam, tuple(pt), 3, (255, 255, 255), -1, cv2.LINE_AA)
+        for (x0, y0, x1, y1, sc) in self.phones:
+            cv2.rectangle(cam, (int(x0 * s + ox), int(y0 * s + oy)), (int(x1 * s + ox), int(y1 * s + oy)), (255, 0, 255), 2)
+            text(cam, f"celular {int(sc * 100)}%", (int(x0 * s + ox), max(15, int(y0 * s + oy) - 6)), 0.5, (255, 0, 255))
+        if self.current is not None and len(self.current) > 52 and self.current[-1] > 0.3:
+            text(cam, f"lengua fuera {int(self.current[-1] * 100)}%", (W - 260, 60), 0.6, (180, 120, 255), 2)
         if scores is None:
             text(cam, "No veo tu cara", (20, 40), 0.8, (80, 80, 255), 2)
         if self.matcher.use_hands:
@@ -404,19 +511,21 @@ class MemeCam:
         if not names:
             text(panel, f"No hay memes. Mete imagenes en {MEMES_DIR} y pulsa R", (15, 40), 0.6, (80, 200, 255))
         x = 10
-        for i, n in enumerate(names[:12]):
-            panel[8:78, x:x + 90] = fit(self.memes[n], 90, 70)[0]
+        step = min(104, (W * 2 - 20) // max(1, len(names)))   # las miniaturas se encogen si hay muchos memes
+        tw = step - 14
+        for i, n in enumerate(names):
+            panel[8:78, x:x + tw] = fit(self.memes[n], tw, 70)[0]
             if i == self.selected:
-                cv2.rectangle(panel, (x - 2, 6), (x + 91, 79), (0, 204, 255), 2)
+                cv2.rectangle(panel, (x - 2, 6), (x + tw + 1, 79), (0, 204, 255), 2)
             if n == self.shown:
-                cv2.rectangle(panel, (x - 4, 4), (x + 93, 81), (100, 220, 60), 2)
+                cv2.rectangle(panel, (x - 4, 4), (x + tw + 3, 81), (100, 220, 60), 2)
             sim = (scores or {}).get(n)
-            cv2.rectangle(panel, (x, 84), (x + 90, 90), (50, 50, 55), -1)
+            cv2.rectangle(panel, (x, 84), (x + tw, 90), (50, 50, 55), -1)
             if sim is not None:
-                cv2.rectangle(panel, (x, 84), (x + int(90 * sim), 90), (100, 220, 60), -1)
+                cv2.rectangle(panel, (x, 84), (x + int(tw * sim), 90), (100, 220, 60), -1)
             tag = "-" if n not in self.refs else self.refs[n].get("g", "ninguno")[:8] + ("*" if self.refs[n]["src"] == "manual" else "")
             text(panel, f"{int(sim * 100) if sim is not None else '--'}% {tag}", (x, 106), 0.42)
-            x += 104
+            x += step
         help_ = (f"[T] entrenar todo  [N] cara normal  [TAB] elegir  [C] copiar mi cara  [H] gestos  "
                  f"[+/-] exigencia {int(self.threshold * 100)}%  [R] recargar  [Q] salir")
         text(panel, help_, (10, 138), 0.5, (170, 170, 180))

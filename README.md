@@ -49,12 +49,12 @@ Matching your face against a stranger's photo is always approximate. Press **T**
 
 <p>
 <img src="docs/media/demo-timeout.png" width="49%" alt="The timeout meme used as input: one horizontal hand in front of the chest is read as the 'tiempo' gesture and the timeout meme is shown">
-<img src="docs/media/demo-peace.png" width="49%" alt="The grimace meme used as input: index and middle finger up are read as the 'paz' gesture and the grimace meme is shown at 97%">
+<img src="docs/media/demo-peace.png" width="49%" alt="The grimace meme used as input: index and middle finger up are read as the 'paz' gesture and the grimace meme is shown at 96%">
 </p>
 
-<img src="docs/media/demo-tongue.png" width="100%" alt="The tongue-out meme used as input: no hands, the label 'lengua fuera 99%' appears, and the tongue meme wins with 64% while every other meme stays at 15% or below">
+<img src="docs/media/demo-smile.png" width="100%" alt="The closed-eyes smile meme used as input: no hands are detected, so the face decides alone and the matching meme wins with 95%">
 
-<sub>Tongue out with the eyes rolled up: the custom tongue score reads 99% and the matching meme wins with 64%, while every other meme stays at 15% or below.</sub>
+<sub>No hands in the frame, so the face decides alone: a smile with closed eyes matches its meme with 95%, and the runner-up stays at 50%.</sub>
 
 ## Gestures
 
@@ -67,8 +67,8 @@ Matching your face against a stranger's photo is always approximate. Press **T**
 | `encogerse` (shrug) | Open hands low and out to the sides | `sonrisa_encogido.jpg` |
 | `paz` (peace) | Index and middle finger up, the rest folded | `mueca_dientes.jpg` |
 | `saludo` (salute) | One hand flat at forehead height, like a military salute | `saludo_capitan_peru.jpg` |
-| `celular` (phone) | Holding a phone in your hand | `lengua_selfie.jpg` |
-| `ninguno` (none) | No hands: the face decides alone | `cara_asco.jpg`, `lengua_ojos_arriba.jpg`, ... |
+| `celular` (phone) | Holding a phone in your hand | any meme with a phone |
+| `ninguno` (none) | No hands: the face decides alone | `mirada_fija.jpg`, `sonrisa_ojos_cerrados.jpg`, ... |
 | `cualquiera` (any) | Only for memes: the hands are ignored and the face decides | |
 
 The gesture the program sees is shown in yellow at the top right of your camera view, a detected phone gets a pink box, and a tongue shows up as "lengua fuera".
